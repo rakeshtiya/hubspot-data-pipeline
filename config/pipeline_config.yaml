@@ -1,0 +1,154 @@
+# CRM Data Migration Pipeline Configuration
+# ==========================================
+# This file configures the ETL pipeline for migrating data
+# from legacy CRM to HubSpot-compatible format.
+
+pipeline:
+  name: "legacy-to-hubspot-migration"
+  version: "1.0.0"
+  description: "Migrate TechGear UK from legacy PostgreSQL CRM to HubSpot"
+
+# Source Configuration
+extraction:
+  source_type: "csv"  # Options: postgresql, csv, excel
+  
+  # PostgreSQL settings (when source_type: postgresql)
+  database:
+    host: "${DB_HOST:-localhost}"
+    port: 5432
+    database: "legacy_crm"
+    schema: "public"
+  
+  # File settings (when source_type: csv)
+  files:
+    contacts: "data/raw/legacy_contacts.csv"
+    companies: "data/raw/legacy_companies.csv"
+    deals: "data/raw/legacy_deals.csv"
+  
+  # Extraction options
+  batch_size: 10000
+  incremental: false
+  incremental_column: "last_modified"
+
+# Transformation Configuration
+transformation:
+  # Phone normalization
+  phone_normalization:
+    enabled: true
+    default_country: "GB"
+    format: "E164"  # Options: E164, INTERNATIONAL, NATIONAL
+    
+  # Email validation
+  email_validation:
+    enabled: true
+    check_deliverability: false
+    extract_domain: true
+    flag_personal_emails: true
+    
+  # Address standardization
+  address_standardization:
+    enabled: true
+    validate_postcodes: true
+    standardize_country: true
+    
+  # Deduplication settings
+  deduplication:
+    enabled: true
+    threshold: 0.85  # Minimum similarity score to consider a match
+    
+    # Blocking keys reduce comparisons by only comparing records
+    # that share at least one blocking key value
+    blocking_keys:
+      contact:
+        - email_domain
+        - postcode_prefix
+        - last_name
+      company:
+        - postcode_prefix
+        - domain
+        - industry
+    
+    # Field weights for matching (must sum to 1.0)
+    field_weights:
+      contact:
+        email: 0.35
+        phone_normalized: 0.20
+        first_name: 0.15
+        last_name: 0.15
+        postcode: 0.10
+        company_id: 0.05
+      company:
+        company_name: 0.40
+        domain: 0.25
+        postcode: 0.15
+        phone: 0.10
+        industry: 0.10
+
+# Validation Configuration
+validation:
+  strict_mode: false  # If true, reject records with any validation error
+  fail_on_error: false  # If true, stop pipeline on first validation error
+  
+  # Custom validation rules
+  rules:
+    contacts:
+      - field: email
+        required: true
+        format: email
+      - field: first_name
+        max_length: 100
+      - field: last_name
+        max_length: 100
+    companies:
+      - field: company_name
+        required: true
+        max_length: 255
+    deals:
+      - field: deal_name
+        required: true
+      - field: amount
+        type: number
+        min: 0
+
+# Loading Configuration
+loading:
+  format: "csv"  # Options: csv, json, api
+  
+  # Output directory
+  output_dir: "data/processed"
+  
+  # File naming
+  timestamp_files: true
+  file_prefix: "hubspot_import"
+  
+  # HubSpot API settings (when format: api)
+  hubspot:
+    api_key: "${HUBSPOT_API_KEY}"
+    portal_id: "${HUBSPOT_PORTAL_ID}"
+    batch_size: 100
+    rate_limit_delay: 0.1  # Seconds between API calls
+  
+  # Association mapping
+  include_associations: true
+  association_file: "associations.csv"
+
+# Output Configuration
+output:
+  dir: "data/processed"
+  reports_dir: "data/reports"
+  
+  # Generate these reports
+  reports:
+    - type: "quality_report"
+      format: "html"
+    - type: "merge_log"
+      format: "csv"
+    - type: "error_log"
+      format: "csv"
+
+# Logging Configuration
+logging:
+  level: "INFO"  # Options: DEBUG, INFO, WARNING, ERROR
+  format: "%(asctime)s - %(name)s - %(levelname)s - %(message)s"
+  file: "logs/pipeline.log"
+  console: true
